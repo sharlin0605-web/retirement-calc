@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>舊制退休金試算與多日期比較系統</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* 徹底隱藏瀏覽器自帶的半中半英 yyyy/月/dd 殘影 */
+        input[type="date"]::-webkit-datetime-edit-year-field,
+        input[type="date"]::-webkit-datetime-edit-month-field,
+        input[type="date"]::-webkit-datetime-edit-day-field,
+        input[type="date"]::-webkit-datetime-edit-text {
+            color: transparent !important;
+        }
+        /* 當欄位有正確的值（有效值）時，立刻顯示正常的字體顏色 */
+        input[type="date"]:valid::-webkit-datetime-edit-year-field,
+        input[type="date"]:valid::-webkit-datetime-edit-month-field,
+        input[type="date"]:valid::-webkit-datetime-edit-day-field,
+        input[type="date"]:valid::-webkit-datetime-edit-text {
+            color: #334155 !important; /* slate-700 */
+        }
+        
+        /* 建立專屬標準提示字 */
+        input[type="date"] {
+            position: relative;
+        }
+        input[type="date"]::before {
+            content: "yyyy/mm/dd";
+            position: absolute;
+            left: 0.75rem;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #94a3b8; /* slate-400 */
+            pointer-events: none;
+            font-size: 0.875rem;
+            z-index: 10;
+        }
+        
+        /* 關鍵優化：一進入填寫狀態，提示字立刻消失 */
+        input[type="date"]:focus::before,
+        input[type="date"]:active::before,
+        input[type="date"]:valid::before {
+            display: none !important;
+            content: "" !important;
+        }
+
+        /* 點擊欄位時，強制把真實的輸入游標顯現出來 */
+        input[type="date"]:focus::-webkit-datetime-edit-year-field,
+        input[type="date"]:focus::-webkit-datetime-edit-month-field,
+        input[type="date"]:focus::-webkit-datetime-edit-day-field,
+        input[type="date"]:focus::-webkit-datetime-edit-text {
+            color: #334155 !important;
+        }
+
+        @media print {
+            body { background: white; color: black; padding: 0; }
+            .no-print { display: none !important; }
+            .print-card { border: 1px solid #cbd5e1 !important; box-shadow: none !important; page-break-inside: avoid; }
+            header { background: #0d9488 !important; color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .bg-slate-50, .bg-teal-50, .bg-amber-50 { background-color: #f8fafc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            
+            /* 列印時強制顯示浮水印 */
+            #sc-watermark {
+                display: block !important;
+                position: fixed !important;
+                bottom: 15px !important;
+                right: 20px !important;
+                color: #94a3b8 !important; /* slate-400 */
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+                opacity: 0.8 !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen font-sans antialiased text-slate-800 py-8 px-4 relative pb-16">
+
+    <div class="max-w-6xl mx-auto">
+        <header class="bg-gradient-to-r from-teal-700 to-emerald-600 rounded-2xl shadow-lg p-6 text-white mb-8">
+            <div class="flex flex-col md:flex-row justify-between items-center gap-4">
+                <div>
+                    <h1 class="text-3xl font-black tracking-tight">勞基法舊制退休金試算平台</h1>
+                </div>
+                <div class="bg-white/10 backdrop-blur-md px-4 py-2 rounded-xl text-xs max-w-md border border-white/10">
+                    <span class="font-bold block text-amber-300">🔒 100% 隱私無痕機制：</span>
+                    本網頁不會留存 any 紀錄。關閉網頁後資料立即消失。請善用外帶工具將資料匯出成檔案保存。
+                </div>
+            </div>
+        </header>
+
+        <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 mb-6 flex flex-wrap justify-between items-center gap-3 no-print">
+            <div class="flex items-center space-x-2">
+                <span class="text-sm font-bold text-slate-600">外帶與備份工具：</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button onclick="exportToPDF()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2 px-4 rounded-lg transition shadow-sm cursor-pointer flex items-center">
+                    📄 匯出 PDF / 預覽列印
+                </button>
+                <button onclick="exportRawData()" class="bg-teal-50 hover:bg-teal-100 text-teal-700 font-bold text-xs py-2 px-3 rounded-lg transition border border-teal-200 cursor-pointer">
+                    💾 匯出試算備份檔 (.json)
+                </button>
+                <label class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 px-3 rounded-lg transition border border-slate-300 cursor-pointer flex items-center">
+                    📂 匯入舊試算檔
+                    <input type="file" id="importFile" accept=".json" onchange="importRawData(this)" class="hidden">
+                </label>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <div class="lg:col-span-1 space-y-6 no-print">
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+                    <h2 class="text-lg font-bold text-slate-900 mb-4 flex items-center border-b border-slate-100 pb-2">
+                        基本資料輸入
+                    </h2>
+                    <div class="space-y-4">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">員工姓名</label>
+                                <input type="text" id="empName" placeholder="例：王小明" class="w-full border border-slate-300 rounded-xl p-2.5 outline-none bg-slate-50/50 text-sm">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">所屬部門</label>
+                                <input type="text" id="empDept" placeholder="例：業務部" class="w-full border border-slate-300 rounded-xl p-2.5 outline-none bg-slate-50/50 text-sm">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">出生日期</label>
+                            <input type="date" id="birthDate" value="" required class="w-full border border-slate-300 rounded-xl p-2.5 outline-none bg-slate-50/50 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">到職日期</label>
+                            <input type="date" id="hireDate" value="" required class="w-full border border-slate-300 rounded-xl p-2.5 outline-none bg-slate-50/50 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">制度類型</label>
+                            <select id="sysType" onchange="toggleNewSysDate()" class="w-full border border-slate-300 rounded-xl p-2.5 outline-none bg-white text-sm">
+                                <option value="old" selected>純舊制</option>
+                                <option value="both">舊制轉新制 (保留舊制年資)</option>
+                            </select>
+                        </div>
+                        <div id="newSysDateGroup" class="hidden">
+                            <label class="block text-xs font-bold text-teal-600 uppercase tracking-wider mb-1">轉新制生效日</label>
+                            <input type="date" id="newSysDate" value="" required class="w-full border border-teal-300 rounded-xl p-2.5 outline-none bg-teal-50/30 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">基準預計退休日</label>
+                            <input type="date" id="retireDate" value="" required onchange="updateMonthsText()" class="w-full border border-slate-300 rounded-xl p-2.5 outline-none bg-slate-50/50 text-sm">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 space-y-4">
+                    <h2 class="text-lg font-bold text-slate-900 border-b border-slate-100 pb-2">
+                        近六個月薪資管理
+                    </h2>
+                    <p class="text-xs text-slate-500 leading-relaxed">
+                        系統將依據您輸入的「基準預計退休日」自動往前推算六個月的精確年份與月份。
+                    </p>
+                    <button onclick="openSalaryModal()" class="w-full bg-teal-50 hover:bg-teal-100 text-teal-700 font-bold py-2.5 px-4 rounded-xl transition border border-teal-200 cursor-pointer text-sm flex justify-center items-center gap-2">
+                        ⚙️ 設定/修改近六個月薪資明細
+                    </button>
+                    <div class="text-center bg-slate-50 py-2 rounded-xl border border-slate-100">
+                        <span class="text-xs text-slate-500 block">目前計算之平均工資：</span>
+                        <span id="salaryStatusBadge" class="text-base font-black text-teal-700">-- 元</span>
+                    </div>
+                </div>
+
+                <button onclick="runComprehensiveAnalysis()" class="w-full bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-bold py-3.5 px-6 rounded-xl shadow-md text-center text-lg cursor-pointer hover:opacity-90">
+                    🚀 執行試算分析
+                </button>
+            </div>
+
+            <div class="lg:col-span-2 space-y-6" id="printTarget">
+                <div id="welcomePlaceholder" class="bg-white rounded-2xl p-12 text-center border-2 border-dashed border-slate-300 text-slate-400 no-print">
+                    <h3 class="text-xl font-bold text-slate-700 mb-1">請先確認左側數據</h3>
+                    <p class="text-sm">點擊下方「執行試算分析」後，報告與 PDF 匯出功能將會完整解鎖。</p>
+                </div>
+
+                <div id="analysisDashboard" class="hidden space-y-6">
+                    <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 print-card grid grid-cols-2 gap-4 text-sm">
+                        <div><span class="text-slate-400 font-medium">員工姓名：</span><span id="pName" class="font-bold text-slate-800">--</span></div>
+                        <div><span class="text-slate-400 font-medium">所屬部門：</span><span id="pDept" class="font-bold text-slate-800">--</span></div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 print-card flex flex-col justify-between" id="statusCard">
+                            <div>
+                                <span class="text-xs font-bold text-slate-400 block tracking-wider uppercase">基準日資格狀態</span>
+                                <div class="text-2xl font-black mt-1 text-slate-900" id="dashQualifyStatus">--</div>
+                                <p class="text-xs text-slate-500 mt-1 leading-relaxed" id="dashQualifyReason">--</p>
+                            </div>
+                            <div id="futureRetireTimeline" class="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1 hidden"></div>
+                        </div>
+
+                        <div class="bg-gradient-to-br from-amber-500 to-orange-600 p-5 rounded-2xl shadow-md text-white flex items-center justify-between print-card">
+                            <div>
+                                <span class="text-xs font-bold text-amber-100 block tracking-wider uppercase">基準退休日預估金額</span>
+                                <div class="text-3xl font-black mt-0.5" id="dashTotalPayout">$0</div>
+                                <p class="text-xs text-amber-100/80 mt-1">計算公式：平均工資 × 核算基數</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-card">
+                        <div class="bg-slate-50 px-5 py-3 border-b border-slate-100 font-bold text-slate-700 text-sm">
+                            📋 基準日退休金數據拆解 (摘要說明)
+                        </div>
+                        <div class="p-5 grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
+                            <div class="p-3 bg-slate-50 rounded-xl">
+                                <span class="text-xs text-slate-400 block mb-1">模擬時年齡</span>
+                                <span class="text-lg font-bold text-slate-800" id="dAge">--</span>
+                            </div>
+                            <div class="p-3 bg-slate-50 rounded-xl">
+                                <span class="text-xs text-slate-400 block mb-1">總服務年資</span>
+                                <span class="text-lg font-bold text-slate-800" id="dTotalYears">--</span>
+                            </div>
+                            <div class="p-3 bg-teal-50 rounded-xl">
+                                <span class="text-xs text-teal-600 block mb-1">可計舊制年資</span>
+                                <span class="text-lg font-bold text-teal-700" id="dOldYears">--</span>
+                            </div>
+                            <div class="p-3 bg-blue-50 rounded-xl">
+                                <span class="text-xs text-blue-600 block mb-1">核算基數</span>
+                                <span class="text-lg font-bold text-blue-700" id="dBase">--</span>
+                            </div>
+                        </div>
+                        <div class="px-5 pb-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div class="border border-slate-100 rounded-xl p-3 text-sm flex justify-between items-center bg-teal-50/20">
+                                <span class="text-slate-600 font-bold">平均 6 個月工資：</span>
+                                <span class="font-black text-teal-700 text-base" id="dAvgSalary">--</span>
+                            </div>
+                            <div class="border border-slate-100 rounded-xl p-3 text-sm flex justify-between items-center">
+                                <span class="text-slate-500">基數是否達上限：</span>
+                                <span class="font-bold text-slate-800" id="dIsMax">--</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print-card">
+                        <h3 class="text-lg font-bold text-slate-900 mb-4">
+                            📊 多時點退休日期金額趨勢與比較
+                        </h3>
+                        <div class="w-full bg-slate-50 p-2 rounded-xl border border-slate-100 mb-6 h-64 relative">
+                            <canvas id="comparisonChart"></canvas>
+                        </div>
+
+                        <div class="overflow-x-auto rounded-xl border border-slate-200">
+                            <table class="w-full text-left text-xs border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-500 border-b border-slate-200 uppercase font-bold">
+                                        <th class="p-3">試算情境日期</th>
+                                        <th class="p-3">年資/基數</th>
+                                        <th class="p-3">資格狀態</th>
+                                        <th class="p-3 text-right">預估退休金</th>
+                                        <th class="p-3 text-center">與基準日差額</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="compareTableBody" class="divide-y divide-slate-100"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="sc-watermark" class="fixed bottom-3 right-6 text-slate-400 font-medium text-xs tracking-wider pointer-events-none z-50 select-none no-print italic" style="font-family: 'Segoe UI', Roboto, sans-serif;">
+        by Sharlin Chen 2026 Jun
+    </div>
+
+    <div id="salaryModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col border border-slate-200">
+            <div class="bg-gradient-to-r from-slate-800 to-slate-700 px-6 py-4 text-white flex justify-between items-center">
+                <div>
+                    <h3 class="text-lg font-bold">⚙️ 設定近六個月薪資項目明細</h3>
+                    <p class="text-xs text-slate-300 mt-0.5">請依據各月份實際工資性質獨立填寫</p>
+                </div>
+                <button onclick="validateAndCloseModal()" class="text-slate-400 hover:text-white text-xl font-bold p-1">&times;</button>
+            </div>
+            
+            <div class="p-6 overflow-y-auto space-y-4 bg-slate-50/50 flex-1" id="modalSalaryBody"></div>
+
+            <div class="bg-slate-50 px-6 py-4 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-4">
+                <div class="flex items-center gap-2 bg-teal-100/60 text-teal-900 font-bold px-4 py-2 rounded-xl text-sm border border-teal-200">
+                    💡 即時平均 6 個月工資： <span id="modalLiveAvg" class="text-base font-black text-teal-700">--</span> 元
+                </div>
+                <div class="flex gap-2 w-full sm:w-auto justify-end">
+                    <button onclick="applySampleSalary()" class="text-xs text-slate-500 font-bold hover:underline mr-4">重設乾淨白卷</button>
+                    <button onclick="validateAndCloseModal()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm py-2 px-6 rounded-xl transition">
+                        確認並關閉視窗
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let myChart = null; 
+
+        window.onload = function() {
+            buildSalaryModalRows(); 
+            updateMonthsText();     
+            toggleNewSysDate();     
+        };
+
+        function buildSalaryModalRows() {
+            const container = document.getElementById('modalSalaryBody');
+            container.innerHTML = "";
+            for (let i = 1; i <= 6; i++) {
+                const div = document.createElement('div');
+                div.className = "bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3";
+                div.innerHTML = `
+                    <div class="flex justify-between items-center border-b border-slate-100 pb-1.5">
+                        <span class="text-sm font-bold text-slate-700 flex items-center">
+                            <span class="bg-slate-200 text-slate-700 rounded-md px-1.5 py-0.5 text-xs mr-2">第 ${i} 個月</span>
+                            <span class="text-teal-600 font-black tracking-wide input-month-label" data-index="${i}">（等待退休日輸入）</span>
+                        </span>
+                        <span class="text-xs font-bold text-slate-500 modal-sub-total">小計: --</span>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                        <div><span class="text-[11px] text-slate-400 block font-medium mb-0.5">本薪</span><input type="number" class="w-full text-xs p-1.5 border border-slate-200 rounded-lg v-s" value="" placeholder="0" oninput="calcModalRowTotal(this)"></div>
+                        <div><span class="text-[11px] text-slate-400 block font-medium mb-0.5">伙食津貼</span><input type="number" class="w-full text-xs p-1.5 border border-slate-200 rounded-lg v-f" value="3000" oninput="calcModalRowTotal(this)"></div>
+                        <div><span class="text-[11px] text-slate-400 block font-medium mb-0.5">手機津貼</span><input type="number" class="w-full text-xs p-1.5 border border-slate-200 rounded-lg v-p" value="" placeholder="0" oninput="calcModalRowTotal(this)"></div>
+                        <div><span class="text-[11px] text-slate-400 block font-medium mb-0.5">業務膳雜費</span><input type="number" class="w-full text-xs p-1.5 border border-slate-200 rounded-lg v-m" value="" placeholder="0" oninput="calcModalRowTotal(this)"></div>
+                        <div class="col-span-2 sm:col-span-1"><span class="text-[11px] text-slate-400 block font-medium mb-0.5">業務獎金</span><input type="number" class="w-full text-xs p-1.5 border border-slate-200 rounded-lg v-b" value="" placeholder="0" oninput="calcModalRowTotal(this)"></div>
+                    </div>
+                `;
+                container.appendChild(div);
+            }
+            updateAllLiveTotals();
+        }
+
+        function updateMonthsText() {
+            const retireInput = document.getElementById('retireDate').value;
+            const labels = document.querySelectorAll('.input-month-label');
+            if (!retireInput) {
+                labels.forEach(label => { label.textContent = "（請先輸入基準預計退休日）"; });
+                return;
+            }
+            const baseDate = new Date(retireInput);
+            labels.forEach(label => {
+                const i = parseInt(label.getAttribute('data-index'));
+                const tempDate = new Date(baseDate.getFullYear(), baseDate.getMonth() - (i - 1), 1);
+                label.textContent = `(${tempDate.getFullYear()}年${tempDate.getMonth() + 1}月)`;
+            });
+        }
+
+        function openSalaryModal() { updateMonthsText(); document.getElementById('salaryModal').classList.remove('hidden'); }
+        function validateAndCloseModal() {
+            const sArr = document.querySelectorAll('.v-s'), labels = document.querySelectorAll('.input-month-label'), retireInput = document.getElementById('retireDate').value;
+            if (!retireInput) { alert("⚠️ 請先於主畫面填寫「基準預計退休日」！"); document.getElementById('salaryModal').classList.add('hidden'); document.getElementById('retireDate').focus(); return; }
+            for (let i = 0; i < 6; i++) {
+                const valStr = sArr[i].value.trim();
+                if (valStr === "" || parseFloat(valStr) === 0) { alert(`⚠️ 輸入錯誤：\n第 ${i+1} 個月 ${labels[i].textContent} 的「本薪」不可為 0 或空白！`); sArr[i].focus(); return; }
+            }
+            document.getElementById('salaryModal').classList.add('hidden');
+        }
+        function toggleNewSysDate() { const type = document.getElementById('sysType').value; document.getElementById('newSysDateGroup').style.display = (type === 'both') ? 'block' : 'none'; }
+        function applySampleSalary() { buildSalaryModalRows(); updateMonthsText(); }
+        
+        function calcModalRowTotal(input) {
+            const parent = input.closest('.bg-white'), sStr = parent.querySelector('.v-s').value.trim();
+            if (sStr === "" || parseFloat(sStr) === 0) { parent.querySelector('.modal-sub-total').textContent = "小計: --"; }
+            else {
+                const s = parseFloat(sStr) || 0, f = parseFloat(parent.querySelector('.v-f').value) || 0, p = parseFloat(parent.querySelector('.v-p').value) || 0, m = parseFloat(parent.querySelector('.v-m').value) || 0, b = parseFloat(parent.querySelector('.v-b').value) || 0;
+                parent.querySelector('.modal-sub-total').textContent = `小計: $${(s + f + p + m + b).toLocaleString()}`;
+            }
+            updateAllLiveTotals();
+        }
+
+        function updateAllLiveTotals() {
+            let sumSalary = 0, hasEmptyOrZeroSalary = false;
+            const sArr = document.querySelectorAll('.v-s'), fArr = document.querySelectorAll('.v-f'), pArr = document.querySelectorAll('.v-p'), mArr = document.querySelectorAll('.v-m'), bArr = document.querySelectorAll('.v-b');
+            for(let i = 0; i < 6; i++) {
+                const sValStr = sArr[i].value.trim();
+                if (sValStr === "" || parseFloat(sValStr) === 0) hasEmptyOrZeroSalary = true;
+                sumSalary += (parseFloat(sArr[i].value)||0) + (parseFloat(fArr[i].value)||0) + (parseFloat(pArr[i].value)||0) + (parseFloat(mArr[i].value)||0) + (parseFloat(bArr[i].value)||0);
+            }
+            if (hasEmptyOrZeroSalary) { document.getElementById('modalLiveAvg').textContent = "--"; document.getElementById('salaryStatusBadge').textContent = "-- 元"; }
+            else { const avgSalary = Math.round(sumSalary / 6); document.getElementById('modalLiveAvg').textContent = avgSalary.toLocaleString(); document.getElementById('salaryStatusBadge').textContent = `$${avgSalary.toLocaleString()} 元`; }
+        }
+
+        function formatDateString(dateObj) { return `${dateObj.getFullYear()}/${String(dateObj.getMonth() + 1).padStart(2, '0')}/${String(dateObj.getDate()).padStart(2, '0')}`; }
+        
+        function executeCoreFormula(targetRetireDate) {
+            const birthInput = document.getElementById('birthDate').value, hireInput = document.getElementById('hireDate').value;
+            if(!birthInput || !hireInput || !targetRetireDate) return { age:0, totalYears:0, oldYears:0, isQualify:false, reason:"資料不齊", base:0, isMax:false, avgSalary:0, totalPayout:0 };
+            const birth = new Date(birthInput), hire = new Date(hireInput), sysType = document.getElementById('sysType').value, newSysInput = document.getElementById('newSysDate').value, retire = new Date(targetRetireDate);
+            const age = Math.floor((retire - birth) / (1000 * 60 * 60 * 24 * 365.25)), totalYears = ((retire - hire) / (1000 * 60 * 60 * 24)) / 365.25;
+            let oldYears = totalYears;
+            if (sysType === 'both' && newSysInput) { const newSys = new Date(newSysInput); if (newSys > hire && newSys < retire) oldYears = ((newSys - hire) / (1000 * 60 * 60 * 24)) / 365.25; else if (newSys <= hire) oldYears = 0; }
+            let isQualify = false, reason = "";
+            if (totalYears >= 15 && age >= 55) { isQualify = true; reason = "年滿 55 歲，工作滿 15 年。"; } 
+            else if (totalYears >= 25) { isQualify = true; reason = "工作滿 25 年以上。"; } 
+            else if (totalYears >= 10 && age >= 60) { isQualify = true; reason = "年滿 60 歲，工作滿 10 年。"; } 
+            else { isQualify = false; reason = "未達成法定退休條件。"; }
+            let base = 0, isMax = false;
+            if (oldYears > 0) {
+                let roundedYears = Math.floor(oldYears), remainder = oldYears - roundedYears, finalCalcYears = roundedYears;
+                if (remainder > 0 && remainder < 0.5) finalCalcYears += 0.5; else if (remainder >= 0.5) finalCalcYears += 1;
+                if (finalCalcYears <= 15) base = finalCalcYears * 2; else base = 30 + (finalCalcYears - 15) * 1;
+                if (base >= 45) { base = 45; isMax = true; }
+            }
+            let sumSalary = 0;
+            const sArr = document.querySelectorAll('.v-s'), fArr = document.querySelectorAll('.v-f'), pArr = document.querySelectorAll('.v-p'), mArr = document.querySelectorAll('.v-m'), bArr = document.querySelectorAll('.v-b');
+            for(let i = 0; i < 6; i++) sumSalary += (parseFloat(sArr[i].value)||0) + (parseFloat(fArr[i].value)||0) + (parseFloat(pArr[i].value)||0) + (parseFloat(mArr[i].value)||0) + (parseFloat(bArr[i].value)||0);
+            return { age, totalYears, oldYears, isQualify, reason, base, isMax, avgSalary: Math.round(sumSalary / 6), totalPayout: Math.round(Math.round(sumSalary / 6) * base) };
+        }
+
+        function runComprehensiveAnalysis() {
+            const baseRetireStr = document.getElementById('retireDate').value, birthStr = document.getElementById('birthDate').value, hireStr = document.getElementById('hireDate').value, sysType = document.getElementById('sysType').value, newSysStr = document.getElementById('newSysDate').value;
+            const nameInput = document.getElementById('empName').value.trim(), deptInput = document.getElementById('empDept').value.trim();
+            if (!birthStr || !hireStr || !baseRetireStr) { alert("⚠️ 錯誤：基本日期欄位皆為必填！"); return; }
+            if (sysType === 'both' && !newSysStr) { alert("⚠️ 錯誤：請填寫『轉新制生效日』！"); return; }
+            const sArrCheck = document.querySelectorAll('.v-s');
+            for(let i = 0; i < 6; i++) { if (sArrCheck[i].value.trim() === "" || parseFloat(sArrCheck[i].value) === 0) { alert("⚠️ 錯誤：請填寫正確本薪！"); openSalaryModal(); return; } }
+            document.getElementById('pName').textContent = nameInput || "（未填寫）"; document.getElementById('pDept').textContent = deptInput || "（未填寫）";
+            const baseResult = executeCoreFormula(baseRetireStr);
+            document.getElementById('dashTotalPayout').textContent = `$${baseResult.totalPayout.toLocaleString()} 元`;
+            document.getElementById('dAge').textContent = `${baseResult.age} 歲`; document.getElementById('dTotalYears').textContent = `${baseResult.totalYears.toFixed(2)} 年`;
+            document.getElementById('dOldYears').textContent = `${baseResult.oldYears.toFixed(2)} 年`; document.getElementById('dBase').textContent = `${baseResult.base} 個基數`;
+            document.getElementById('dAvgSalary').textContent = `$${baseResult.avgSalary.toLocaleString()} 元`; document.getElementById('dIsMax').textContent = baseResult.isMax ? "已達上限45基數" : "未達上限";
+            const statusCard = document.getElementById('statusCard'), timelineDiv = document.getElementById('futureRetireTimeline');
+            if (baseResult.isQualify) { document.getElementById('dashQualifyStatus').textContent = "符合舊制資格"; document.getElementById('dashQualifyStatus').className = "text-2xl font-black mt-1 text-emerald-600"; document.getElementById('dashQualifyReason').textContent = `原因：${baseResult.reason}`; statusCard.className = "bg-white p-5 rounded-2xl shadow-sm border border-emerald-200 flex flex-col justify-between print-card"; timelineDiv.classList.add('hidden'); }
+            else {
+                document.getElementById('dashQualifyStatus').textContent = "不符自請退休條件"; document.getElementById('dashQualifyStatus').className = "text-2xl font-black mt-1 text-rose-500"; document.getElementById('dashQualifyReason').textContent = `提示：${baseResult.reason}`; statusCard.className = "bg-white p-5 rounded-2xl shadow-sm border border-rose-200 flex flex-col justify-between print-card";
+                const birthDate = new Date(birthStr), hireDate = new Date(hireStr);
+                const cond1AgeDate = new Date(birthDate.getFullYear() + 55, birthDate.getMonth(), birthDate.getDate()), cond1HireDate = new Date(hireDate.getFullYear() + 15, hireDate.getMonth(), hireDate.getDate()), condition1Date = cond1AgeDate > cond1HireDate ? cond1AgeDate : cond1HireDate;
+                const condition2Date = new Date(hireDate.getFullYear() + 25, hireDate.getMonth(), hireDate.getDate());
+                const cond3AgeDate = new Date(birthDate.getFullYear() + 60, birthDate.getMonth(), birthDate.getDate()), cond3HireDate = new Date(hireDate.getFullYear() + 10, hireDate.getMonth(), hireDate.getDate()), condition3Date = cond3AgeDate > cond3HireDate ? cond3AgeDate : cond3HireDate;
+                const earliestDate = new Date(Math.min(condition1Date, condition2Date, condition3Date));
+                timelineDiv.innerHTML = `<div class="p-2 bg-amber-50 rounded-lg border border-amber-200 text-amber-900 font-bold mb-2">💡 ${nameInput ? nameInput : '該員工'} 最早將於 <span class="underline text-sm font-black">${formatDateString(earliestDate)}</span> 達到舊制退休資格！</div><div class="text-[11px] text-slate-500 space-y-1 pl-1"><div>• 條件1 (滿15年+55歲)：<span class="font-medium text-slate-700">${formatDateString(condition1Date)}</span></div><div>• 條件2 (工作滿25年)：<span class="font-medium text-slate-700">${formatDateString(condition2Date)}</span></div><div>• 條件3 (滿10年+60歲)：<span class="font-medium text-slate-700">${formatDateString(condition3Date)}</span></div></div>`;
+                timelineDiv.classList.remove('hidden'); 
+            }
+            const baseDate = new Date(baseRetireStr), year = baseDate.getFullYear();
+            const scenarios = [ { label: "半年前", date: new Date(new Date(baseRetireStr).setMonth(baseDate.getMonth() - 6)).toISOString().split('T')[0] }, { label: "基準退休日", date: baseRetireStr }, { label: "今年底", date: `${year}-12-31` }, { label: "明年初", date: `${year + 1}-01-31` }, { label: "明年底", date: `${year + 1}-12-31` }, { date: `${year + 2}-12-31`, label: "後年底" } ].sort((a, b) => new Date(a.date) - new Date(b.date));
+            const tbody = document.getElementById('compareTableBody'); tbody.innerHTML = ""; const chartLabels = [], chartData = [];
+            scenarios.forEach(scen => {
+                const res = executeCoreFormula(scen.date), diff = res.totalPayout - baseResult.totalPayout;
+                let diffText = diff > 0 ? `<span class="text-emerald-600 font-bold">+$${diff.toLocaleString()}</span>` : (diff < 0 ? `<span class="text-rose-500 font-bold">-$${Math.abs(diff).toLocaleString()}</span>` : `<span class="text-slate-400">基準日</span>`);
+                const tr = document.createElement('tr'); tr.className = scen.date === baseRetireStr ? "bg-amber-50/50 font-bold" : "hover:bg-slate-50";
+                tr.innerHTML = `<td class="p-3"><div class="font-bold text-slate-700">${scen.label}</div><div class="text-[10px] text-slate-400">${scen.date}</div></td><td class="p-3 text-slate-600"><div>年資: ${res.totalYears.toFixed(1)}年</div><div class="text-[11px] text-blue-600">基數: ${res.base}</div></td><td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${res.isQualify ? 'bg-emerald-100 text-emerald-800':'bg-slate-200 text-slate-600'}">${res.isQualify ? '可退休':'未符'}</span></td><td class="p-3 text-right font-black text-slate-900">$${res.totalPayout.toLocaleString()}</td><td class="p-3 text-center text-xs">${diffText}</td>`;
+                tbody.appendChild(tr); chartLabels.push(scen.label); chartData.push(res.totalPayout);
+            });
+            renderChart(chartLabels, chartData); document.getElementById('welcomePlaceholder').classList.add('hidden'); document.getElementById('analysisDashboard').classList.remove('hidden');
+        }
+
+        // 🎯 核心補回：被我不小心刪除的 PDF 預覽列印功能！
+        function exportToPDF() {
+            if(document.getElementById('analysisDashboard').classList.contains('hidden')) {
+                alert("請先點擊下方「執行試算分析」，產生數據報告後才能進行 PDF 匯出或預覽列印！"); 
+                return;
+            }
+            window.print(); // 正確呼叫瀏覽器高級列印視窗
+        }
+
+        function renderChart(labels, data) {
+            const ctx = document.getElementById('comparisonChart').getContext('2d'); if (myChart) myChart.destroy();
+            myChart = new Chart(ctx, { type: 'line', data: { labels: labels, datasets: [{ label: '預估退休金', data: data, borderColor: '#0d9488', backgroundColor: 'rgba(13, 148, 136, 0.05)', borderWidth: 3, pointBackgroundColor: '#f59e0b', pointRadius: 5, tension: 0.1, fill: true }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } } });
+        }
+        function exportRawData() {
+            const sData = [], fData = [], pData = [], mData = [], bData = [];
+            document.querySelectorAll('.v-s').forEach(el => sData.push(el.value)); document.querySelectorAll('.v-f').forEach(el => fData.push(el.value)); document.querySelectorAll('.v-p').forEach(el => pData.push(el.value)); document.querySelectorAll('.v-m').forEach(el => mData.push(el.value)); document.querySelectorAll('.v-b').forEach(el => bData.push(el.value));
+            const nameValue = document.getElementById('empName').value;
+            const exportObj = { empName: nameValue, empDept: document.getElementById('empDept').value, birthDate: document.getElementById('birthDate').value, hireDate: document.getElementById('hireDate').value, sysType: document.getElementById('sysType').value, newSysDate: document.getElementById('newSysDate').value, retireDate: document.getElementById('retireDate').value, salaryData: sData, allowanceData: fData, phoneData: pData, mealData: mData, bonusData: bData };
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportObj)), downloadAnchor = document.createElement('a');
+            downloadAnchor.setAttribute("href", dataStr); downloadAnchor.setAttribute("download", `${nameValue ? '舊制退休金試算_' + nameValue : '舊制退休金試算檔'}_${new Date().toISOString().split('T')[0]}.json`);
+            document.body.appendChild(downloadAnchor); downloadAnchor.click(); downloadAnchor.remove();
+        }
+        function importRawData(input) {
+            const file = input.files[0]; if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    document.getElementById('empName').value = data.empName || ''; document.getElementById('empDept').value = data.empDept || '';
+                    document.getElementById('birthDate').value = data.birthDate || ''; document.getElementById('hireDate').value = data.hireDate || '';
+                    document.getElementById('sysType').value = data.sysType || 'old'; document.getElementById('newSysDate').value = data.newSysDate || ''; document.getElementById('retireDate').value = data.retireDate || '';
+                    toggleNewSysDate();
+                    const sInputs = document.querySelectorAll('.v-s'), fInputs = document.querySelectorAll('.v-f'), pInputs = document.querySelectorAll('.v-p'), mInputs = document.querySelectorAll('.v-m'), bInputs = document.querySelectorAll('.v-b');
+                    for (let i = 0; i < 6; i++) {
+                        sInputs[i].value = (data.salaryData && data.salaryData[i] !== undefined) ? data.salaryData[i] : ''; fInputs[i].value = (data.allowanceData && data.allowanceData[i] !== undefined) ? data.allowanceData[i] : '3000';
+                        pInputs[i].value = (data.phoneData && data.phoneData[i] !== undefined) ? data.phoneData[i] : ''; mInputs[i].value = (data.mealData && data.mealData[i] !== undefined) ? data.mealData[i] : ''; bInputs[i].value = (data.bonusData && data.bonusData[i] !== undefined) ? data.bonusData[i] : '';
+                        calcModalRowTotal(sInputs[i]);
+                    }
+                    updateMonthsText(); runComprehensiveAnalysis(); alert("📂 試算檔案還原成功！");
+                } catch (err) { alert("檔案格式不符，匯入失敗！"); }
+            };
+            reader.readAsText(file);
+        }
+    </script>
+</body>
+</html>
